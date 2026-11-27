@@ -95,12 +95,43 @@ ensure_distribution(Username, Cookie) ->
 		CookieAtom = list_to_atom(Cookie),
 		case node() of
 			nonode@nohost ->
-				start_distribution(Username, CookieAtom, 1);
+				case ensure_epmd() of
+					ok -> start_distribution(Username, CookieAtom, 1);
+					Error -> Error
+				end;
 			CurrentNode ->
 				{error, {already_distributed, CurrentNode}}
 		end
 	catch
 		_:Reason -> {error, Reason}
+	end.
+
+%% Ensures EPMD is available, starting it when necessary.
+%% You might wonder why this is using os:cmd, instead of just some native way of starting it
+%% It's because there is no native way of starting this unless the program starts distributed
+%% Which I can't do because I want the cookie to be part of the user input...
+%% I am filled with hatred for epmd.
+ensure_epmd() ->
+	case net_adm:names() of
+		{ok, _Names} -> ok;
+		_ ->
+			case os:find_executable("epmd") of
+				false -> {error, epmd_not_found};
+				_ ->
+					os:cmd("epmd -daemon", #{exception_on_failure => true}),
+					wait_for_epmd(10)
+			end
+	end.
+
+%% This is probably a bad method. It waits for epmd to start
+%% but it's just a looping static timer. I'll fix it later (probably)
+wait_for_epmd(0) -> {error, epmd_start_failed};
+wait_for_epmd(Attempts) ->
+	case net_adm:names() of
+		{ok, _Names} -> ok;
+		_ ->
+			timer:sleep(100),
+			wait_for_epmd(Attempts - 1)
 	end.
 
 %% Starts the Erlang distribution with a unique node name based on the base name and index, and sets the cookie.
@@ -139,8 +170,8 @@ registered_node_name(Name) ->
 %% to help identify each user in the chat.
 start_gui(Username) ->
 	Wx = wx:new(),
-	%% I'm very creative, aren't I
-	Frame = wxFrame:new(Wx, ?wxID_ANY, "Creative Name for An Instant Messaging App",
+	%% Original name do not steal
+	Frame = wxFrame:new(Wx, ?wxID_ANY, "WhysApp",
 						[{size, {620, 440}}]),
 	Panel = wxPanel:new(Frame),
 	MainSizer = wxBoxSizer:new(?wxVERTICAL),
@@ -195,10 +226,14 @@ loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username) ->
 			loop(Frame, PeerCtrl, Log, Input, NewPeers, Username);
 		#wx{id = ?ID_DISCONNECT,
 			event = #wxCommand{type = command_button_clicked}} ->
-			lists:foreach(fun(PeerNode) ->
-							  {?SERVER, PeerNode} ! {peer_disconnected, node()}
-					  end, PeerNodes),
-			append_line(Log, "Disconnected from the network.\n"),
+			case PeerNodes of
+				[] -> append_line(Log, "You are not connected to any nodes.\n");
+				_ ->
+					lists:foreach(fun(PeerNode) ->
+									  {?SERVER, PeerNode} ! {peer_disconnected, node()}
+								  end, PeerNodes),
+					append_line(Log, "Disconnected from the network.\n")
+			end,
 			loop(Frame, PeerCtrl, Log, Input, [], Username);
 		#wx{id = ?ID_SEND,
 			event = #wxCommand{type = command_button_clicked}} ->
