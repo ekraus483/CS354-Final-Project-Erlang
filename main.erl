@@ -14,7 +14,8 @@
 %% Each participant runs their own instance; enter another participant's
 %% full node name (for example, erlnode@hostname) to connect directly.
 
-
+%% Primary starting function. This calls the rest of the program asynchronously,
+%% which allows the erl shell to be used while the process is running for hot swapping.
 start() ->
 	spawn(fun() -> process_user_input() end).
 
@@ -277,6 +278,7 @@ loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username) ->
 			append_line(Log, io_lib:format("~p disconnected from the network.~n", [PeerNode])),
 			loop(Frame, PeerCtrl, Log, Input, PeerNodes -- [PeerNode], Username);
 		hotswap -> 
+			%% Calls the latest version of the loop function, allowing for the code to be hot swapped
 			?MODULE:loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username);
 		_Other ->
 			loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username)
