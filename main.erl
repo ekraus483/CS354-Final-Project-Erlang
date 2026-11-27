@@ -2,7 +2,7 @@
 
 -include_lib("wx/include/wx.hrl").
 
--export([start/0]).
+-export([start/0, loop/6]).
 
 -define(SERVER, p2p_chat).
 -define(ID_CONNECT, 101).
@@ -14,8 +14,12 @@
 %% Each participant runs their own instance; enter another participant's
 %% full node name (for example, erlnode@hostname) to connect directly.
 
-%% Creates the initial GUI and checks it's result; if successful, move on to the primary chat GUI
+
 start() ->
+	spawn(fun() -> process_user_input() end).
+
+%% Creates the initial GUI and checks it's result; if successful, move on to the primary chat GUI
+process_user_input() ->
 	case start_login_gui() of
 		{ok, Username, Cookie} ->
 			case ensure_distribution("erlnode", Cookie) of
@@ -272,6 +276,8 @@ loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username) ->
 		{peer_disconnected, PeerNode} ->
 			append_line(Log, io_lib:format("~p disconnected from the network.~n", [PeerNode])),
 			loop(Frame, PeerCtrl, Log, Input, PeerNodes -- [PeerNode], Username);
+		hotswap -> 
+			?MODULE:loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username);
 		_Other ->
 			loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username)
 	end.
