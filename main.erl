@@ -2,7 +2,7 @@
 
 -include_lib("wx/include/wx.hrl").
 
--export([start/0, loop/6]).
+-export([start/0, loop/7]).
 
 -define(SERVER, p2p_chat).
 -define(ID_CONNECT, 101).
@@ -191,6 +191,8 @@ start_gui(Username) ->
 	Input = wxTextCtrl:new(Panel, ?wxID_ANY, [{value, ""},
 						    {style, ?wxTE_PROCESS_ENTER}]),
 	SendButton = wxButton:new(Panel, ?ID_SEND, [{label, "Send"}]),
+	wxWindow:disable(Input),
+	wxWindow:disable(SendButton),
 
 	wxSizer:add(PeerSizer, PeerCtrl,
 				[{proportion, 1}, {flag, ?wxEXPAND bor ?wxALL}, {border, 4}]),
@@ -218,37 +220,51 @@ start_gui(Username) ->
 	wxFrame:show(Frame),
 	append_line(Log, io_lib:format("Your node: ~p~n", [node()])),
 	append_line(Log, "You can only connect to users that entered the same cookie as you.\n"),
-	loop(Frame, PeerCtrl, Log, Input, [], Username).
+	loop(Frame, PeerCtrl, Log, Input, SendButton, [], Username).
 
 %% Main loop for handling user interactions and messages in the chat application.
 %% This will always recursively call itself after receiving a message or user input,
 %% unless said message is closing the window, in which case it will stop erl entirely.
-loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username) ->
+loop(Frame, PeerCtrl, Log, Input, SendButton, PeerNodes, Username) ->
 	receive
 		#wx{id = ?ID_CONNECT,
 			event = #wxCommand{type = command_button_clicked}} ->
 			NewPeers = connect_peer(PeerCtrl, Log, PeerNodes),
-			loop(Frame, PeerCtrl, Log, Input, NewPeers, Username);
+			case NewPeers of
+				[] -> ok;
+				_ ->
+					wxWindow:enable(Input),
+					wxWindow:enable(SendButton)
+			end,
+			loop(Frame, PeerCtrl, Log, Input, SendButton, NewPeers, Username);
 		#wx{id = ?ID_DISCONNECT,
 			event = #wxCommand{type = command_button_clicked}} ->
 			case PeerNodes of
 				[] -> append_line(Log, "You are not connected to any nodes.\n");
 				_ ->
+					wxWindow:disable(Input),
+					wxWindow:disable(SendButton),
 					lists:foreach(fun(PeerNode) ->
 									  {?SERVER, PeerNode} ! {peer_disconnected, node()}
 								  end, PeerNodes),
 					append_line(Log, "Disconnected from the network.\n")
 			end,
-			loop(Frame, PeerCtrl, Log, Input, [], Username);
+			loop(Frame, PeerCtrl, Log, Input, SendButton, [], Username);
 		#wx{id = ?ID_SEND,
 			event = #wxCommand{type = command_button_clicked}} ->
-			loop(Frame, PeerCtrl, Log, Input,
+			loop(Frame, PeerCtrl, Log, Input, SendButton,
 				 send_message(PeerNodes, Input, Log, Username), Username);
 		#wx{obj = PeerCtrl, event = #wxCommand{type = command_text_enter}} ->
 			NewPeers = connect_peer(PeerCtrl, Log, PeerNodes),
-			loop(Frame, PeerCtrl, Log, Input, NewPeers, Username);
+			case NewPeers of
+				[] -> ok;
+				_ ->
+					wxWindow:enable(Input),
+					wxWindow:enable(SendButton)
+			end,
+			loop(Frame, PeerCtrl, Log, Input, SendButton, NewPeers, Username);
 		#wx{obj = Input, event = #wxCommand{type = command_text_enter}} ->
-			loop(Frame, PeerCtrl, Log, Input,
+			loop(Frame, PeerCtrl, Log, Input, SendButton,
 				 send_message(PeerNodes, Input, Log, Username), Username);
 		#wx{event = #wxClose{}} ->
 			%% Send out a disconnect message to all connected peers before closing the application
@@ -260,8 +276,10 @@ loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username) ->
 			init:stop();
 		{chat_message, FromNode, FromUsername, Text} ->
 			append_line(Log, io_lib:format("~ts (~ts): ~ts~n", [FromUsername, FromNode, Text])),
-			loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username);
+			loop(Frame, PeerCtrl, Log, Input, SendButton, PeerNodes, Username);
 		{peer_connected, FromNode} ->
+			wxWindow:enable(Input),
+			wxWindow:enable(SendButton),
 			append_line(Log, io_lib:format("Connected to ~p.~n", [FromNode])),
 			NewPeers = add_peer(FromNode, PeerNodes),
 			lists:foreach(fun(ConnectedNode) ->
@@ -273,19 +291,26 @@ loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username) ->
 								  false -> ok
 							  end
 						  end, PeerNodes),
-			loop(Frame, PeerCtrl, Log, Input, NewPeers, Username);
+			loop(Frame, PeerCtrl, Log, Input, SendButton, NewPeers, Username);
 		{peer_connected_silent, PeerNode} ->
 			NewPeers = add_peer(PeerNode, PeerNodes),
 			append_line(Log, io_lib:format("Connected to ~p, via another node.~n", [PeerNode])),
-			loop(Frame, PeerCtrl, Log, Input, NewPeers, Username);
+			loop(Frame, PeerCtrl, Log, Input, SendButton, NewPeers, Username);
 		{peer_disconnected, PeerNode} ->
 			append_line(Log, io_lib:format("~p disconnected from the network.~n", [PeerNode])),
-			loop(Frame, PeerCtrl, Log, Input, PeerNodes -- [PeerNode], Username);
+			NewPeers = PeerNodes -- [PeerNode],
+			case NewPeers of
+				[] ->
+					wxWindow:disable(Input),
+					wxWindow:disable(SendButton);
+				_ -> ok
+			end,
+			loop(Frame, PeerCtrl, Log, Input, SendButton, NewPeers, Username);
 		hotswap -> 
 			%% Calls the latest version of the loop function, allowing for the code to be hot swapped
-			?MODULE:loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username);
+			?MODULE:loop(Frame, PeerCtrl, Log, Input, SendButton, PeerNodes, Username);
 		_Other ->
-			loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username)
+			loop(Frame, PeerCtrl, Log, Input, SendButton, PeerNodes, Username)
 	end.
 
 %% Connects to a peer node from the user input. If successful, it also
