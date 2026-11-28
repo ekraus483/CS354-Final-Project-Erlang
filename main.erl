@@ -251,6 +251,10 @@ loop(Frame, PeerCtrl, Log, Input, PeerNodes, Username) ->
 			loop(Frame, PeerCtrl, Log, Input,
 				 send_message(PeerNodes, Input, Log, Username), Username);
 		#wx{event = #wxClose{}} ->
+			%% Send out a disconnect message to all connected peers before closing the application
+			lists:foreach(fun(PeerNode) ->
+					{?SERVER, PeerNode} ! {peer_disconnected, node()}
+				end, PeerNodes),
 			wxFrame:destroy(Frame),
 			wx:destroy(),
 			init:stop();
